@@ -14,12 +14,30 @@ def normalize_text(text: str) -> str:
     return text.strip()
 
 
-def get_ngrams(text: str, n: int = 3) -> Set[str]:
-    """Get character n-grams from text."""
+STOP_WORDS = {
+    "the", "a", "an", "is", "are", "was", "were", "be", "been", "being",
+    "have", "has", "had", "do", "does", "did", "will", "would", "could",
+    "should", "may", "might", "can", "shall", "to", "of", "in", "for",
+    "on", "with", "at", "by", "from", "as", "into", "about", "like",
+    "through", "after", "over", "between", "out", "against", "during",
+    "without", "before", "under", "around", "among", "and", "but", "or",
+    "nor", "not", "so", "yet", "both", "either", "neither", "each",
+    "every", "all", "any", "few", "more", "most", "other", "some", "such",
+    "no", "only", "own", "same", "than", "too", "very", "just", "because",
+    "if", "when", "where", "how", "what", "which", "who", "whom", "this",
+    "that", "these", "those", "it", "its", "my", "your", "his", "her",
+    "our", "their", "me", "him", "us", "them", "i",
+    # SaaS-specific stop words
+    "tool", "software", "platform", "app", "solution", "saas",
+    "build", "use", "need", "make", "want",
+}
+
+
+def get_tokens(text: str) -> Set[str]:
+    """Get word-level tokens from text, filtering stop words and short tokens."""
     text = normalize_text(text)
-    if len(text) < n:
-        return {text}
-    return {text[i:i+n] for i in range(len(text) - n + 1)}
+    tokens = text.split()
+    return {t for t in tokens if t not in STOP_WORDS and len(t) > 2}
 
 
 def jaccard_similarity(set1: Set[str], set2: Set[str]) -> float:
@@ -33,7 +51,7 @@ def jaccard_similarity(set1: Set[str], set2: Set[str]) -> float:
 
 def find_duplicates(
     items: List[schema.SaaSIdeaItem],
-    threshold: float = 0.7,
+    threshold: float = 0.55,
 ) -> List[Tuple[int, int]]:
     """Find near-duplicate pairs in items.
 
@@ -46,8 +64,8 @@ def find_duplicates(
     """
     duplicates = []
 
-    # Pre-compute n-grams on title
-    ngrams = [get_ngrams(item.title) for item in items]
+    # Pre-compute tokens on title + idea_summary
+    ngrams = [get_tokens(item.title + " " + item.idea_summary) for item in items]
 
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
@@ -60,7 +78,7 @@ def find_duplicates(
 
 def dedupe_saas(
     items: List[schema.SaaSIdeaItem],
-    threshold: float = 0.7,
+    threshold: float = 0.55,
 ) -> List[schema.SaaSIdeaItem]:
     """Remove near-duplicates, keeping highest-scored item.
 

@@ -49,6 +49,14 @@ X_MESSAGES = [
     "Reading the builder timeline...",
 ]
 
+HN_MESSAGES = [
+    "Searching Hacker News discussions...",
+    "Scanning HN for SaaS signals...",
+    "Finding Show HN launches...",
+    "Reading builder discussions on HN...",
+    "Checking Algolia HN index...",
+]
+
 ENRICHING_MESSAGES = [
     "Getting the juicy details...",
     "Fetching engagement metrics...",
@@ -185,6 +193,15 @@ class ProgressDisplay:
         if self.spinner:
             self.spinner.stop(f"{Colors.CYAN}X{Colors.RESET} Found {count} posts")
 
+    def start_hn(self):
+        msg = random.choice(HN_MESSAGES)
+        self.spinner = Spinner(f"{Colors.YELLOW}HN{Colors.RESET} {msg}", Colors.YELLOW)
+        self.spinner.start()
+
+    def end_hn(self, count: int):
+        if self.spinner:
+            self.spinner.stop(f"{Colors.YELLOW}HN{Colors.RESET} Found {count} posts")
+
     def start_processing(self):
         msg = random.choice(PROCESSING_MESSAGES)
         self.spinner = Spinner(f"{Colors.PURPLE}Processing{Colors.RESET} {msg}", Colors.PURPLE)
@@ -220,9 +237,9 @@ class ProgressDisplay:
                 "==========================================================================\n"
             )
         elif missing == "x":
-            msg = "\nTip: Tip: Add XAI_API_KEY to ~/.config/saas-radar/.env for X/Twitter data!\n"
+            msg = "\nTip: Add XAI_API_KEY to ~/.config/saas-radar/.env for X/Twitter data!\n"
         elif missing == "reddit":
-            msg = "\nTip: Tip: Add OPENAI_API_KEY to ~/.config/saas-radar/.env for Reddit data!\n"
+            msg = "\nTip: Add OPENAI_API_KEY to ~/.config/saas-radar/.env for Reddit data!\n"
         else:
             return
         sys.stderr.write(msg)

@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -21,6 +22,26 @@ def log(msg: str):
 MAX_RETRIES = 3
 RETRY_DELAY = 1.0
 USER_AGENT = "saas-radar/1.0 (Claude Code Skill)"
+
+
+class RateLimiter:
+    """Thread-safe rate limiter using token bucket."""
+    def __init__(self, requests_per_second: float = 1.0):
+        self.min_interval = 1.0 / requests_per_second
+        self._lock = threading.Lock()
+        self._last_request = 0.0
+
+    def wait(self):
+        """Block until rate limit allows next request."""
+        with self._lock:
+            now = time.time()
+            elapsed = now - self._last_request
+            if elapsed < self.min_interval:
+                time.sleep(self.min_interval - elapsed)
+            self._last_request = time.time()
+
+# Global Reddit rate limiter (1 request/second)
+REDDIT_LIMITER = RateLimiter(requests_per_second=1.0)
 
 
 class HTTPError(Exception):
@@ -133,6 +154,8 @@ def get_reddit_json(path: str) -> Dict[str, Any]:
     Returns:
         Parsed JSON response
     """
+    REDDIT_LIMITER.wait()
+
     # Ensure path starts with /
     if not path.startswith('/'):
         path = '/' + path

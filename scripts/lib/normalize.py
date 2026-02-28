@@ -160,3 +160,53 @@ def normalize_x_saas_items(
         ))
 
     return normalized
+
+
+def normalize_hn_saas_items(
+    items: List[Dict[str, Any]],
+    from_date: str,
+    to_date: str,
+) -> List[schema.SaaSIdeaItem]:
+    """Normalize raw HN items to SaaSIdeaItem schema.
+
+    Args:
+        items: Raw HN items from hn_search.parse_hn_hits()
+        from_date: Start of date range
+        to_date: End of date range
+
+    Returns:
+        List of SaaSIdeaItem objects
+    """
+    normalized = []
+
+    for item in items:
+        # Parse engagement (HN uses same fields as Reddit: score + num_comments)
+        engagement = None
+        eng_raw = item.get("engagement")
+        if isinstance(eng_raw, dict):
+            engagement = schema.Engagement(
+                score=eng_raw.get("score"),
+                num_comments=eng_raw.get("num_comments"),
+            )
+
+        # Date confidence
+        date_str = item.get("date")
+        date_confidence = dates.get_date_confidence(date_str, from_date, to_date)
+
+        normalized.append(schema.SaaSIdeaItem(
+            id=item.get("id", ""),
+            title=item.get("title", ""),
+            url=item.get("url", ""),
+            source="hn",
+            author_handle=item.get("author_handle", ""),
+            date=date_str,
+            date_confidence=date_confidence,
+            signal_type=item.get("signal_type", "problem"),
+            idea_summary=item.get("idea_summary", ""),
+            target_audience=item.get("target_audience", ""),
+            engagement=engagement,
+            relevance=item.get("relevance", 0.5),
+            why_relevant=item.get("why_relevant", ""),
+        ))
+
+    return normalized

@@ -28,6 +28,12 @@ LOW_DATE_CONFIDENCE_PENALTY = 10
 # Default engagement score when unknown
 DEFAULT_ENGAGEMENT = 35
 
+# Bonus for cross-source validation
+CROSS_SOURCE_BONUS = 8
+
+# Bonus for trending ideas
+TREND_BONUS = 5
+
 
 def log1p_safe(x: Optional[int]) -> float:
     """Safe log1p that handles None and negative values."""
@@ -97,6 +103,34 @@ def compute_x_engagement_raw(engagement: Optional[schema.Engagement]) -> Optiona
     return 0.55 * likes + 0.25 * reposts + 0.15 * replies + 0.05 * quotes
 
 
+def _absolute_engagement_score(raw: Optional[float], source: str) -> int:
+    """Convert raw engagement to 0-100 using absolute thresholds.
+
+    Uses fixed thresholds so scores are comparable across runs.
+    """
+    if raw is None:
+        return DEFAULT_ENGAGEMENT
+
+    # Thresholds calibrated from typical engagement levels
+    # Reddit raw = 0.55*log1p(score) + 0.40*log1p(comments) + 0.05*(ratio*10)
+    # X raw = 0.55*log1p(likes) + 0.25*log1p(reposts) + 0.15*log1p(replies) + 0.05*log1p(quotes)
+    if source == "reddit":
+        thresholds = [
+            (1.0, 10), (2.0, 25), (3.0, 40), (4.0, 55),
+            (5.0, 70), (6.0, 85), (7.0, 95),
+        ]
+    else:
+        thresholds = [
+            (0.5, 10), (1.5, 25), (2.5, 40), (3.5, 55),
+            (4.5, 70), (5.5, 85), (6.5, 95),
+        ]
+
+    for threshold, score_val in thresholds:
+        if raw < threshold:
+            return score_val
+    return 100
+
+
 def _compute_idea_quality(item: schema.SaaSIdeaItem) -> int:
     """Compute idea quality score based on signal type and target audience."""
     base = SIGNAL_TYPE_SCORES.get(item.signal_type, 65)
@@ -151,18 +185,12 @@ def score_saas_items(items: List[schema.SaaSIdeaItem]) -> List[schema.SaaSIdeaIt
         else:
             eng_raw.append(compute_x_engagement_raw(item.engagement))
 
-    # Normalize engagement to 0-100
-    eng_normalized = normalize_to_100(eng_raw)
-
     for i, item in enumerate(items):
         # Factor 1: Idea quality
         idea_quality = _compute_idea_quality(item)
 
-        # Factor 2: Engagement
-        if eng_normalized[i] is not None:
-            eng_score = int(eng_normalized[i])
-        else:
-            eng_score = DEFAULT_ENGAGEMENT
+        # Factor 2: Engagement (absolute thresholds)
+        eng_score = _absolute_engagement_score(eng_raw[i], item.source)
 
         # Factor 3: Market signal (already set by cluster_ideas)
         market_signal = item.market_signal
@@ -198,6 +226,13 @@ def score_saas_items(items: List[schema.SaaSIdeaItem]) -> List[schema.SaaSIdeaIt
         if item.date_confidence == "low":
             overall -= LOW_DATE_CONFIDENCE_PENALTY
 
+        # Bonuses for strong signals
+        if item.cross_source:
+            overall += CROSS_SOURCE_BONUS
+
+        if item.trending:
+            overall += TREND_BONUS
+
         item.score = max(0, min(100, int(overall)))
 
     return items
@@ -216,7 +251,7 @@ def sort_items(items: List[schema.SaaSIdeaItem]) -> List[schema.SaaSIdeaItem]:
         score = -item.score
         date = item.date or "0000-00-00"
         date_key = -int(date.replace("-", ""))
-        source_priority = 0 if item.source == "reddit" else 1
+        source_priority = {"reddit": 0, "hn": 1, "x": 2}.get(item.source, 3)
         return (score, date_key, source_priority, item.title)
 
     return sorted(items, key=sort_key)
