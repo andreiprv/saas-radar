@@ -1,0 +1,52 @@
+[
+  {
+    "objectID": "39001234",
+    "title": "Show HN: I built an open-source tool to automate SaaS billing",
+    "url": "https://github.com/example/saas-billing",
+    "author": "builder_dev",
+    "points": 287,
+    "num_comments": 94,
+    "created_at_i": 1771418000,
+    "story_text": "After struggling with billing integrations for 3 different SaaS products, I built an open-source billing abstraction layer. It handles Stripe, Paddle, and LemonSqueezy with a unified API."
+  },
+  {
+    "objectID": "39002345",
+    "title": "Ask HN: What micro-SaaS would you pay $20/mo for?",
+    "url": null,
+    "author": "curious_founder",
+    "points": 412,
+    "num_comments": 203,
+    "created_at_i": 1770122000,
+    "story_text": "I'm looking to build my next micro-SaaS and want to understand what problems people are actually willing to pay to solve. What tool do you wish existed?"
+  },
+  {
+    "objectID": "39003456",
+    "title": "I wish there was a simple dashboard for monitoring multiple SaaS metrics",
+    "url": null,
+    "author": "saas_operator",
+    "points": 156,
+    "num_comments": 67,
+    "created_at_i": 1768826000,
+    "story_text": "I run 3 small SaaS products and I'm constantly switching between ChartMogul, Stripe, and Google Analytics. I'd pay good money for a single dashboard that aggregates MRR, churn, and usage metrics across all of them."
+  },
+  {
+    "objectID": "39004567",
+    "title": "The pain of managing customer feedback across multiple channels",
+    "url": "https://example.com/feedback-pain",
+    "author": "pm_frustrated",
+    "points": 89,
+    "num_comments": 42,
+    "created_at_i": 1767098000,
+    "story_text": ""
+  },
+  {
+    "objectID": "39005678",
+    "title": "Show HN: AI-powered competitor monitoring for indie hackers",
+    "url": "https://example.com/competitor-watch",
+    "author": "indie_maker",
+    "points": 198,
+    "num_comments": 78,
+    "created_at_i": 1765370000,
+    "story_text": "Built a tool that tracks your competitors' pricing pages, changelogs, and social mentions. Uses GPT to summarize changes weekly. Currently monitoring 50+ SaaS products."
+  }
+]

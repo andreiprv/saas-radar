@@ -89,9 +89,20 @@ def render_compact(report: schema.SaaSReport, limit: int = 20, missing_keys: str
             # Header line: S1 (92) [WISH] r/microsaas | 2026-01-15 | growth:3.1x | 482pts 67cmt
             signal_label = item.signal_type.upper()
 
+            # Badges for special signals
+            badges = []
+            if item.cross_source:
+                source_labels = {"reddit": "R", "x": "X", "hn": "HN"}
+                badges.append("[CROSS]")
+            if item.trending:
+                badges.append("[TRENDING]")
+            badge_str = " ".join(badges)
+
             # Source info
             if item.source == "reddit":
                 source_str = f"r/{item.subreddit}" if item.subreddit else "reddit"
+            elif item.source == "hn":
+                source_str = "HN"
             else:
                 source_str = f"@{item.author_handle}" if item.author_handle else "x.com"
 
@@ -121,7 +132,8 @@ def render_compact(report: schema.SaaSReport, limit: int = 20, missing_keys: str
             if eng_str:
                 header_parts.append(eng_str)
 
-            lines.append(f"**{item.id}** ({item.score}) [{signal_label}] {' | '.join(header_parts)}")
+            badge_prefix = f"{badge_str} " if badge_str else ""
+            lines.append(f"**{item.id}** ({item.score}) {badge_prefix}[{signal_label}] {' | '.join(header_parts)}")
 
             # Title/quote
             lines.append(f'  "{item.title}"')
@@ -139,6 +151,10 @@ def render_compact(report: schema.SaaSReport, limit: int = 20, missing_keys: str
                 cluster_count = item.market_signal // 25
                 lines.append(f"  Market signal: {cluster_count} similar threads (cluster:{item.market_signal})")
 
+            # Mentioned products
+            if item.mentioned_products:
+                lines.append(f"  Mentioned: {', '.join(item.mentioned_products[:5])}")
+
             # URL
             lines.append(f"  {item.url}")
 
@@ -147,6 +163,12 @@ def render_compact(report: schema.SaaSReport, limit: int = 20, missing_keys: str
                 lines.append(f"  Insights:")
                 for insight in item.comment_insights[:3]:
                     lines.append(f"    - \"{insight}\"")
+
+            # Validation steps (top 10 items only)
+            if item.validation_steps:
+                lines.append(f"  Next steps:")
+                for step in item.validation_steps[:3]:
+                    lines.append(f"    → {step}")
 
             lines.append("")
 
@@ -158,6 +180,7 @@ def write_outputs(
     raw_openai: Optional[dict] = None,
     raw_xai: Optional[dict] = None,
     raw_reddit_enriched: Optional[list] = None,
+    raw_hn: Optional[list] = None,
 ):
     """Write all output files.
 
@@ -185,3 +208,7 @@ def write_outputs(
     if raw_reddit_enriched:
         with open(OUTPUT_DIR / "raw_reddit_threads_enriched.json", 'w') as f:
             json.dump(raw_reddit_enriched, f, indent=2)
+
+    if raw_hn:
+        with open(OUTPUT_DIR / "raw_hn.json", 'w') as f:
+            json.dump(raw_hn, f, indent=2)

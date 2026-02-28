@@ -120,8 +120,8 @@ class SaaSIdeaItem:
     id: str
     title: str
     url: str
-    source: str                        # "reddit" or "x"
-    subreddit: str = ""                # empty for X
+    source: str                        # "reddit", "x", or "hn"
+    subreddit: str = ""                # empty for X/HN
     author_handle: str = ""            # empty for Reddit
     date: Optional[str] = None
     date_confidence: str = "low"
@@ -136,11 +136,16 @@ class SaaSIdeaItem:
     comment_insights: List[str] = field(default_factory=list)
     relevance: float = 0.5
     why_relevant: str = ""
+    mentioned_products: List[str] = field(default_factory=list)
+    cross_source: bool = False
+    trending: bool = False
+    trend_strength: float = 0.0
+    validation_steps: List[str] = field(default_factory=list)
     subs: SubScores = field(default_factory=SubScores)
     score: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        d = {
             'id': self.id,
             'title': self.title,
             'url': self.url,
@@ -163,6 +168,16 @@ class SaaSIdeaItem:
             'subs': self.subs.to_dict(),
             'score': self.score,
         }
+        if self.mentioned_products:
+            d['mentioned_products'] = self.mentioned_products
+        if self.cross_source:
+            d['cross_source'] = True
+        if self.trending:
+            d['trending'] = True
+            d['trend_strength'] = round(self.trend_strength, 2)
+        if self.validation_steps:
+            d['validation_steps'] = self.validation_steps
+        return d
 
 
 @dataclass
@@ -179,6 +194,7 @@ class SaaSReport:
     items: List[SaaSIdeaItem] = field(default_factory=list)
     reddit_error: Optional[str] = None
     x_error: Optional[str] = None
+    hn_error: Optional[str] = None
     from_cache: bool = False
     cache_age_hours: Optional[float] = None
 
@@ -200,6 +216,8 @@ class SaaSReport:
             d['reddit_error'] = self.reddit_error
         if self.x_error:
             d['x_error'] = self.x_error
+        if self.hn_error:
+            d['hn_error'] = self.hn_error
         if self.from_cache:
             d['from_cache'] = self.from_cache
         if self.cache_age_hours is not None:

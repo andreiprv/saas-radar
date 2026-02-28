@@ -1,6 +1,6 @@
 ---
 name: saasradar
-description: Discover micro-SaaS ideas from Reddit + X threads with subreddit growth analysis.
+description: Discover micro-SaaS ideas from Reddit + X + Hacker News with subreddit growth analysis, cross-source validation, and actionable next steps.
 argument-hint: "[topic]" or "micro SaaS ideas"
 context: fork
 agent: Explore
@@ -8,17 +8,18 @@ disable-model-invocation: true
 allowed-tools: Bash, Read, Write, AskUserQuestion
 ---
 
-# SaaS Radar: Discover Micro-SaaS Ideas from Reddit + X
+# SaaS Radar: Discover Micro-SaaS Ideas from Reddit + X + Hacker News
 
-Discover SaaS opportunities by analyzing what people are asking for, building, and complaining about across Reddit and X over the past 180 days. Prioritizes subreddits showing exponential growth.
+Discover SaaS opportunities by analyzing what people are asking for, building, and complaining about across Reddit, X, and Hacker News over the past 180 days. Prioritizes subreddits showing exponential growth, detects cross-platform validation, extracts competitor mentions, and generates actionable validation steps.
 
 ## Setup Check
 
 The skill requires at least one API key:
 
-1. **Full Mode** (both keys): Reddit + X - best results with cross-platform signal triangulation
-2. **Partial Mode** (one key): Reddit-only or X-only
-3. **No keys**: Skill cannot run (API keys required for search tools)
+1. **Full Mode** (both keys): Reddit + X + HN - best results with cross-platform signal triangulation
+2. **Partial Mode** (one key): Reddit-only or X-only, always with HN data
+3. **HN-only Mode** (no keys): Hacker News data only via free Algolia API (limited but functional)
+4. **No data**: If HN also fails, skill cannot produce results
 
 ### First-Time Setup
 
@@ -52,17 +53,20 @@ python3 ~/.claude/skills/saas-radar/scripts/saas_radar.py "$ARGUMENTS" --emit=co
 ```
 
 The script will automatically:
-- Scan 10 SaaS-relevant subreddits for growth signals (~20s)
-- Search Reddit and/or X for SaaS idea signals
-- Enrich Reddit threads with real engagement metrics
-- Cluster similar ideas to identify market signals
-- Score ideas using a 5-factor formula (idea quality, engagement, market signal, growth, recency)
-- Output a compact report
+- Scan SaaS-relevant subreddits for growth signals, with dynamic subreddit discovery for niche topics (~20s, cached 6h)
+- Search Reddit, X, and Hacker News in parallel using multi-query prompts (2-3 per source)
+- Enrich Reddit threads with real engagement metrics and recursive comment parsing (depth 3)
+- Extract competitor/product mentions from all text
+- Cluster similar ideas and detect cross-source correlation + temporal trends
+- Score using 5-factor formula with cross-source (+8) and trending (+5) bonuses
+- Generate 3-5 actionable validation steps per top idea
+- Output a compact report (cached 2h)
 
 **Depth options** (passed through from user's command):
-- `--quick` → Faster, fewer sources
-- (default) → Balanced
-- `--deep` → Comprehensive
+- `--quick` → Faster, 1 query per source
+- (default) → Balanced, 2 queries per source
+- `--deep` → Comprehensive, 3 queries per source
+- `--no-cache` → Bypass pipeline cache
 
 ---
 
@@ -74,13 +78,17 @@ After the script completes, synthesize the output into a structured presentation
 
 Read the compact output carefully. It contains:
 1. **Growing Subreddits** - ranked by post acceleration
-2. **Top SaaS Ideas** - scored and classified by signal type
+2. **Top SaaS Ideas** - scored and classified by signal type, with badges, competitors, and validation steps
 
 Pay attention to:
 - **Signal types**: WISH (strongest - people want something that doesn't exist), PROBLEM (pain points), FEATURE_GAP (existing tools missing features), BUILDING (someone already building), WORKFLOW (manual process to automate)
+- **Cross-source `[CROSS]` badge**: Same idea appears on multiple platforms (Reddit + X + HN) — strongest validation signal
+- **Trending `[TRENDING]` badge**: Ideas gaining momentum recently (>=60% of cluster threads in last 30 days)
 - **Market signals**: Cluster scores indicate multiple independent threads about the same idea (stronger validation)
 - **Growth rates**: Ideas from fast-growing subreddits have more momentum
-- **Comment insights**: Real quotes from people experiencing the problem
+- **Competitor mentions**: Products mentioned in threads (Stripe, ChartMogul, etc.) — useful for positioning
+- **Comment insights**: Signal-tagged quotes: `[PRICE]` (willingness to pay), `[WORKAROUND]` (current hacks), `[DEMAND]` (need signals), `[PAIN]` (frustrations), `[COMPETITOR]` (comparisons)
+- **Validation steps**: Actionable next steps tailored to signal type, engagement, competitors, and market signal
 
 ### THEN: Present Results
 
@@ -127,8 +135,9 @@ Then below each table, show detail cards for the top 2-3 ideas as blockquotes:
 - **Growth scan:** {n} subreddits analyzed
 - **Reddit:** {n} threads, {sum} upvotes, {sum} comments
 - **X:** {n} posts, {sum} likes, {sum} reposts
-- **Ideas found:** {n}, **Clusters:** {n} market signals
-- **Top signals from:** r/{sub1}, r/{sub2}, @{handle1}, @{handle2}
+- **Hacker News:** {n} posts, {sum} points
+- **Ideas found:** {n}, **Clusters:** {n} market signals, **Cross-source:** {n}
+- **Top signals from:** r/{sub1}, r/{sub2}, @{handle1}, HN
 
 **5. Offer to deep-dive** — plain markdown:
 

@@ -147,6 +147,52 @@ def compute_growth(
     )
 
 
+def discover_subreddits(topic: str, base_subs: Optional[List[str]] = None) -> List[str]:
+    """Discover topic-relevant subreddits via Reddit search.
+
+    Merges discovered subreddits with the base list, capped at 15 total.
+
+    Args:
+        topic: Topic to search for relevant subreddits
+        base_subs: Base subreddit list (defaults to SAAS_SUBREDDITS)
+
+    Returns:
+        Combined list of subreddits (base + discovered, deduped)
+    """
+    base = list(base_subs or SAAS_SUBREDDITS)
+
+    try:
+        from urllib.parse import quote
+        url = f"https://www.reddit.com/subreddits/search.json?q={quote(topic)}&limit=10"
+        headers = {
+            "User-Agent": http.USER_AGENT,
+            "Accept": "application/json",
+        }
+        data = http.get(url, headers=headers, timeout=10)
+        children = data.get("data", {}).get("children", [])
+        discovered = [
+            c["data"]["display_name"]
+            for c in children
+            if c.get("data", {}).get("subscribers", 0) > 1000
+            and c["data"]["display_name"] not in base
+        ]
+    except (http.HTTPError, KeyError, Exception) as e:
+        _log(f"Subreddit discovery failed: {e}")
+        discovered = []
+
+    # Merge: base list + discovered, capped at 15
+    combined = base + discovered
+    # Dedupe preserving order
+    seen = set()
+    unique = []
+    for sub in combined:
+        sub_lower = sub.lower()
+        if sub_lower not in seen:
+            seen.add(sub_lower)
+            unique.append(sub)
+    return unique[:15]
+
+
 def scan_growth(
     mock: bool = False,
     subreddits: Optional[List[str]] = None,

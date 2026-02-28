@@ -48,43 +48,14 @@ DEPTH_CONFIG = {
     "deep": (70, 100),
 }
 
-SAAS_DISCOVERY_PROMPT = """Find Reddit threads where people express SaaS-related needs and ideas.
+# Number of separate queries per depth level
+DEPTH_QUERY_COUNT = {
+    "quick": 1,
+    "default": 2,
+    "deep": 3,
+}
 
-Look for threads where people:
-1. PROBLEMS they want software to solve
-2. WISHES for tools that don't exist ("I wish there was...")
-3. People BUILDING micro-SaaS products
-4. FEATURE REQUESTS / gaps in existing tools
-5. People asking "how do you handle X?" for repetitive tasks
-
-Focus on subreddits (ranked by growth):
-{ranked_subreddit_list}
-
-SEARCH STRATEGY (run multiple searches):
-1. "[subreddit] wish there was a tool" site:reddit.com
-2. "[subreddit] looking for software" site:reddit.com
-3. "[subreddit] automate" site:reddit.com
-4. "micro SaaS" OR "SaaS idea" site:reddit.com
-5. "does anyone know a tool for" site:reddit.com
-6. "{topic}" site:reddit.com
-
-Additional topic-specific search: "{topic}" combined with the subreddits above.
-
-Return as many relevant threads as you find. We filter by date server-side.
-
-Find {min_items}-{max_items} threads. Return MORE rather than fewer.
-
-Classify each thread's SIGNAL TYPE:
-- "problem": User describes a pain point
-- "wish": User wants a tool that doesn't exist
-- "building": Someone is building/launched a micro-SaaS
-- "feature_gap": Feature request about existing tool
-- "workflow": Manual workflow that could be automated
-
-REQUIRED: URLs must contain "/r/" AND "/comments/"
-REJECT: developers.reddit.com, business.reddit.com
-
-Return JSON:
+_JSON_FORMAT = """Return JSON:
 {{
   "items": [
     {{
@@ -101,6 +72,112 @@ Return JSON:
   ]
 }}"""
 
+_RULES = """REQUIRED: URLs must contain "/r/" AND "/comments/"
+REJECT: developers.reddit.com, business.reddit.com"""
+
+# Query A: Pain points and wishes (highest value signals)
+PROMPT_PAIN_WISHES = """Find Reddit threads where people express unmet software needs and pain points.
+
+Focus on posts where people:
+1. WISH for tools that don't exist ("I wish there was...", "someone please build...")
+2. Describe PROBLEMS they want software to solve
+3. Ask "does anyone know a tool for X?"
+4. Say "looking for software that does X"
+
+Topic focus: "{topic}"
+
+Search subreddits (ranked by growth):
+{ranked_subreddit_list}
+
+SEARCH STRATEGY (run multiple searches):
+1. "wish there was" OR "someone build" site:reddit.com
+2. "looking for software" OR "looking for a tool" site:reddit.com
+3. "does anyone know a tool for" site:reddit.com
+4. "{topic}" wish OR need OR want site:reddit.com
+
+Find {min_items}-{max_items} threads. Return MORE rather than fewer.
+Return as many relevant threads as you find. We filter by date server-side.
+
+Classify each thread's SIGNAL TYPE:
+- "wish": User wants a tool that doesn't exist
+- "problem": User describes a pain point
+- "feature_gap": Feature request about existing tool
+- "workflow": Manual workflow that could be automated
+- "building": Someone is building/launched a micro-SaaS
+
+{rules}
+
+{json_format}"""
+
+# Query B: Builders and launches
+PROMPT_BUILDERS = """Find Reddit threads where people are building, launching, or discussing micro-SaaS products.
+
+Focus on posts where people:
+1. Share what they're BUILDING or have launched
+2. Announce a new micro-SaaS product
+3. Share revenue milestones ($X MRR, $X ARR)
+4. Discuss FEATURE GAPS in existing tools
+5. Show before/after of automating a workflow
+
+Topic focus: "{topic}"
+
+Search subreddits (ranked by growth):
+{ranked_subreddit_list}
+
+SEARCH STRATEGY (run multiple searches):
+1. "just launched" OR "I built" OR "Show r/" site:reddit.com
+2. "MRR" OR "ARR" OR "micro-SaaS" site:reddit.com
+3. "{topic}" launched OR built OR shipping site:reddit.com
+4. "alternative to" OR "better than" "{topic}" site:reddit.com
+
+Find {min_items}-{max_items} threads. Return MORE rather than fewer.
+Return as many relevant threads as you find. We filter by date server-side.
+
+Classify each thread's SIGNAL TYPE:
+- "building": Someone is building/launched a micro-SaaS
+- "feature_gap": Feature request about existing tool
+- "problem": User describes a pain point
+- "wish": User wants a tool that doesn't exist
+- "workflow": Manual workflow that could be automated
+
+{rules}
+
+{json_format}"""
+
+# Query C: Deep niche search (deep mode only)
+PROMPT_NICHE = """Find Reddit threads discussing niche software needs and underserved markets related to: "{topic}"
+
+Focus on:
+1. Very specific niche audiences with unmet software needs
+2. Industry-specific pain points that could be solved with SaaS
+3. People describing hacky workarounds or spreadsheet-based solutions
+4. Discussions about tools that are too expensive or over-engineered
+
+Search broadly across Reddit, not just SaaS subreddits. Think about adjacent communities.
+
+Also search subreddits (ranked by growth):
+{ranked_subreddit_list}
+
+SEARCH STRATEGY:
+1. "{topic}" spreadsheet OR "manual process" OR workaround site:reddit.com
+2. "{topic}" expensive OR "too much" OR overpriced site:reddit.com
+3. "{topic}" automate OR integration OR API site:reddit.com
+
+Find {min_items}-{max_items} threads. Return MORE rather than fewer.
+
+Classify each thread's SIGNAL TYPE:
+- "problem": User describes a pain point
+- "wish": User wants a tool that doesn't exist
+- "workflow": Manual workflow that could be automated
+- "feature_gap": Feature request about existing tool
+- "building": Someone is building/launched a micro-SaaS
+
+{rules}
+
+{json_format}"""
+
+PROMPT_VARIANTS = [PROMPT_PAIN_WISHES, PROMPT_BUILDERS, PROMPT_NICHE]
+
 
 def search_reddit(
     api_key: str,
@@ -114,6 +191,9 @@ def search_reddit(
 ) -> Dict[str, Any]:
     """Search Reddit for SaaS idea threads using OpenAI Responses API.
 
+    Uses multiple focused queries based on depth setting to maximize
+    thread discovery across different signal types.
+
     Args:
         api_key: OpenAI API key
         model: Model to use
@@ -125,12 +205,17 @@ def search_reddit(
         mock_response: Mock response for testing
 
     Returns:
-        Raw API response
+        Raw API response (merged if multi-query)
     """
     if mock_response is not None:
         return mock_response
 
-    min_items, max_items = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
+    base_min, base_max = DEPTH_CONFIG.get(depth, DEPTH_CONFIG["default"])
+    num_queries = DEPTH_QUERY_COUNT.get(depth, 2)
+
+    # Split item targets across queries
+    min_per_query = max(10, base_min // num_queries)
+    max_per_query = max(15, base_max // num_queries)
 
     # Format ranked subreddit list
     if growth_signals:
@@ -151,42 +236,64 @@ def search_reddit(
 
     models_to_try = [model] + [m for m in MODEL_FALLBACK_ORDER if m != model]
 
-    input_text = SAAS_DISCOVERY_PROMPT.format(
-        topic=topic,
-        ranked_subreddit_list=ranked_list,
-        min_items=min_items,
-        max_items=max_items,
-    )
+    prompts = PROMPT_VARIANTS[:num_queries]
 
+    # Collect all responses
+    all_responses = []
     last_error = None
-    for current_model in models_to_try:
-        payload = {
-            "model": current_model,
-            "tools": [
-                {
-                    "type": "web_search",
-                    "filters": {
-                        "allowed_domains": ["reddit.com"]
+
+    for prompt_template in prompts:
+        input_text = prompt_template.format(
+            topic=topic,
+            ranked_subreddit_list=ranked_list,
+            min_items=min_per_query,
+            max_items=max_per_query,
+            rules=_RULES,
+            json_format=_JSON_FORMAT,
+        )
+
+        for current_model in models_to_try:
+            payload = {
+                "model": current_model,
+                "tools": [
+                    {
+                        "type": "web_search",
+                        "filters": {
+                            "allowed_domains": ["reddit.com"]
+                        }
                     }
-                }
-            ],
-            "include": ["web_search_call.action.sources"],
-            "input": input_text,
-        }
+                ],
+                "include": ["web_search_call.action.sources"],
+                "input": input_text,
+            }
 
-        try:
-            return http.post(OPENAI_RESPONSES_URL, payload, headers=headers, timeout=timeout)
-        except http.HTTPError as e:
-            last_error = e
-            if _is_model_access_error(e):
-                _log_info(f"Model {current_model} not accessible, trying fallback...")
-                continue
-            raise
+            try:
+                response = http.post(OPENAI_RESPONSES_URL, payload, headers=headers, timeout=timeout)
+                all_responses.append(response)
+                break  # Success, move to next prompt
+            except http.HTTPError as e:
+                last_error = e
+                if _is_model_access_error(e):
+                    _log_info(f"Model {current_model} not accessible, trying fallback...")
+                    continue
+                raise
+        else:
+            # All models failed for this prompt
+            if last_error:
+                _log_error(f"All models failed for query variant. Last error: {last_error}")
 
-    if last_error:
-        _log_error(f"All models failed. Last error: {last_error}")
-        raise last_error
-    raise http.HTTPError("No models available")
+    if not all_responses:
+        if last_error:
+            raise last_error
+        raise http.HTTPError("No models available")
+
+    # Return first response as base (parse_reddit_response handles the rest)
+    # Merge by attaching additional responses
+    merged = all_responses[0]
+    if len(all_responses) > 1:
+        merged["_additional_responses"] = all_responses[1:]
+
+    return merged
 
 
 def parse_reddit_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -283,5 +390,18 @@ def parse_reddit_response(response: Dict[str, Any]) -> List[Dict[str, Any]]:
                 clean_item["date"] = None
 
         clean_items.append(clean_item)
+
+    # Parse additional responses from multi-query
+    additional = response.get("_additional_responses", [])
+    for extra_response in additional:
+        extra_items = parse_reddit_response(extra_response)
+        # Merge by URL dedup
+        existing_urls = {item["url"] for item in clean_items}
+        for extra_item in extra_items:
+            if extra_item["url"] not in existing_urls:
+                # Re-number IDs to avoid conflicts
+                extra_item["id"] = f"R{len(clean_items) + 1}"
+                clean_items.append(extra_item)
+                existing_urls.add(extra_item["url"])
 
     return clean_items

@@ -49,6 +49,35 @@ def fetch_thread_data(url: str, mock_data: Optional[Dict] = None) -> Optional[Di
         return None
 
 
+def _collect_comments_recursive(children: list, depth: int = 0, max_depth: int = 3) -> list:
+    """Recursively collect comments up to max_depth."""
+    comments = []
+    for child in children:
+        if child.get("kind") != "t1":
+            continue
+        c_data = child.get("data", {})
+        if not c_data.get("body"):
+            continue
+
+        comments.append({
+            "score": c_data.get("score", 0),
+            "created_utc": c_data.get("created_utc"),
+            "author": c_data.get("author", "[deleted]"),
+            "body": c_data.get("body", "")[:300],
+            "permalink": c_data.get("permalink"),
+            "depth": depth,
+        })
+
+        # Recurse into replies
+        if depth < max_depth:
+            replies = c_data.get("replies")
+            if isinstance(replies, dict):
+                reply_children = replies.get("data", {}).get("children", [])
+                comments.extend(_collect_comments_recursive(reply_children, depth + 1, max_depth))
+
+    return comments
+
+
 def parse_thread_data(data: Any) -> Dict[str, Any]:
     """Parse Reddit thread JSON into structured data.
 
@@ -87,21 +116,7 @@ def parse_thread_data(data: Any) -> Dict[str, Any]:
         comments_listing = data[1]
         if isinstance(comments_listing, dict):
             children = comments_listing.get("data", {}).get("children", [])
-            for child in children:
-                if child.get("kind") != "t1":  # t1 = comment
-                    continue
-                c_data = child.get("data", {})
-                if not c_data.get("body"):
-                    continue
-
-                comment = {
-                    "score": c_data.get("score", 0),
-                    "created_utc": c_data.get("created_utc"),
-                    "author": c_data.get("author", "[deleted]"),
-                    "body": c_data.get("body", "")[:300],  # Truncate
-                    "permalink": c_data.get("permalink"),
-                }
-                result["comments"].append(comment)
+            result["comments"] = _collect_comments_recursive(children)
 
     return result
 
@@ -125,24 +140,33 @@ def get_top_comments(comments: List[Dict], limit: int = 10) -> List[Dict[str, An
     return sorted_comments[:limit]
 
 
+# Signal patterns for comment insight tagging
+INSIGHT_PATTERNS = [
+    (r"\b(i'?d pay|worth \$|willing to pay|\$\d+/mo|\$\d+ a month)", "PRICE"),
+    (r"\b(i built|i made|i use|workaround|hack|spreadsheet|script)", "WORKAROUND"),
+    (r"\b(need|want|wish|looking for|does anyone know)", "DEMAND"),
+    (r"\b(problem|pain|frustrat|annoy|hate|struggle)", "PAIN"),
+    (r"\b(alternative to|instead of|replacement for|better than|switch from)", "COMPETITOR"),
+]
+
+
+def _tag_insight(text: str) -> Optional[str]:
+    """Detect signal type in comment text."""
+    text_lower = text.lower()
+    for pattern, tag in INSIGHT_PATTERNS:
+        if re.search(pattern, text_lower):
+            return tag
+    return None
+
+
 def extract_comment_insights(comments: List[Dict], limit: int = 7) -> List[str]:
-    """Extract key insights from top comments.
+    """Extract key insights from top comments with signal tagging.
 
-    Uses simple heuristics to identify valuable comments:
-    - Has substantive text
-    - Contains actionable information
-    - Not just agreement/disagreement
-
-    Args:
-        comments: Top comments
-        limit: Max insights to extract
-
-    Returns:
-        List of insight strings
+    Tags insights with signal types: [PRICE], [WORKAROUND], [DEMAND], [PAIN], [COMPETITOR].
     """
     insights = []
 
-    for comment in comments[:limit * 2]:  # Look at more comments than we need
+    for comment in comments[:limit * 2]:
         body = comment.get("body", "").strip()
         if not body or len(body) < 30:
             continue
@@ -160,13 +184,17 @@ def extract_comment_insights(comments: List[Dict], limit: int = 7) -> List[str]:
         # Truncate to first meaningful sentence or ~150 chars
         insight = body[:150]
         if len(body) > 150:
-            # Try to find a sentence boundary
             for i, char in enumerate(insight):
                 if char in '.!?' and i > 50:
                     insight = insight[:i+1]
                     break
             else:
                 insight = insight.rstrip() + "..."
+
+        # Tag with signal type
+        tag = _tag_insight(body)
+        if tag:
+            insight = f"[{tag}] {insight}"
 
         insights.append(insight)
         if len(insights) >= limit:
@@ -181,12 +209,8 @@ def enrich_reddit_item(
 ) -> Dict[str, Any]:
     """Enrich a Reddit item with real engagement data.
 
-    Args:
-        item: Reddit item dict
-        mock_thread_data: Mock data for testing
-
-    Returns:
-        Enriched item dict
+    Uses independent try/except blocks so partial data is preserved
+    even if one phase fails.
     """
     url = item.get("url", "")
 
@@ -196,37 +220,42 @@ def enrich_reddit_item(
         return item
 
     parsed = parse_thread_data(thread_data)
-    submission = parsed.get("submission")
-    comments = parsed.get("comments", [])
 
-    # Update engagement metrics
-    if submission:
-        item["engagement"] = {
-            "score": submission.get("score"),
-            "num_comments": submission.get("num_comments"),
-            "upvote_ratio": submission.get("upvote_ratio"),
-        }
+    # Phase 1: Submission data (most important — engagement metrics)
+    try:
+        submission = parsed.get("submission")
+        if submission:
+            item["engagement"] = {
+                "score": submission.get("score"),
+                "num_comments": submission.get("num_comments"),
+                "upvote_ratio": submission.get("upvote_ratio"),
+            }
+            created_utc = submission.get("created_utc")
+            if created_utc:
+                item["date"] = dates.timestamp_to_date(created_utc)
+    except Exception:
+        pass  # Keep unenriched engagement data
 
-        # Update date from actual data
-        created_utc = submission.get("created_utc")
-        if created_utc:
-            item["date"] = dates.timestamp_to_date(created_utc)
-
-    # Get top comments
-    top_comments = get_top_comments(comments)
-    item["top_comments"] = []
-    for c in top_comments:
-        permalink = c.get("permalink", "")
-        comment_url = f"https://reddit.com{permalink}" if permalink else ""
-        item["top_comments"].append({
-            "score": c.get("score", 0),
-            "date": dates.timestamp_to_date(c.get("created_utc")),
-            "author": c.get("author", ""),
-            "excerpt": c.get("body", "")[:200],
-            "url": comment_url,
-        })
-
-    # Extract insights
-    item["comment_insights"] = extract_comment_insights(top_comments)
+    # Phase 2: Comments (nice to have — insights and top comments)
+    try:
+        comments = parsed.get("comments", [])
+        top_comments = get_top_comments(comments)
+        item["top_comments"] = []
+        for c in top_comments:
+            permalink = c.get("permalink", "")
+            comment_url = f"https://reddit.com{permalink}" if permalink else ""
+            item["top_comments"].append({
+                "score": c.get("score", 0),
+                "date": dates.timestamp_to_date(c.get("created_utc")),
+                "author": c.get("author", ""),
+                "excerpt": c.get("body", "")[:200],
+                "url": comment_url,
+            })
+        item["comment_insights"] = extract_comment_insights(top_comments)
+    except Exception:
+        if "top_comments" not in item:
+            item["top_comments"] = []
+        if "comment_insights" not in item:
+            item["comment_insights"] = []
 
     return item
